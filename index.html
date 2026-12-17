@@ -1,306 +1,1034 @@
 <!DOCTYPE html>
-<html lang="si">
+<html lang="en" class="light">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DM Education — LMS Sync</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-950 text-slate-100 min-h-screen p-6">
-  <div class="max-w-3xl mx-auto space-y-6">
-    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-      <div>
-        <h1 class="text-xl font-bold text-emerald-400">DM Education LMS — Cloud Sync</h1>
-        <p id="auth-status" class="text-xs text-slate-400 mt-1">Status: Signed out</p>
-      </div>
-      <div id="sync-badge" class="px-3 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300">
-        Sync: Idle
-      </div>
-    </header>
-
-    <!-- Login / Logout Card -->
-    <section id="auth-card" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-      <h2 class="font-semibold text-base">Firebase Account Login</h2>
-      <div class="grid sm:grid-cols-2 gap-3">
-        <input
-          id="login-email"
-          type="email"
-          autocomplete="username"
-          placeholder="Email"
-          class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
-        />
-        <input
-          id="login-password"
-          type="password"
-          autocomplete="current-password"
-          placeholder="Password"
-          class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
-        />
-      </div>
-      <div class="flex flex-wrap gap-3">
-        <button id="btn-login" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm">
-          Sign In
-        </button>
-        <button id="btn-logout" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm hidden">
-          Sign Out
-        </button>
-      </div>
-      <p id="message-box" class="text-xs text-amber-300 min-h-[1.25rem]"></p>
-    </section>
-
-    <!-- Admin Note Creator (Visible only to Admin) -->
-    <section id="admin-panel" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 hidden">
-      <h2 class="font-semibold text-base text-emerald-300">Add Shared Note (Admin Only)</h2>
-      <input
-        id="note-title"
-        type="text"
-        placeholder="Note title (උදා: Grade 9 Science Note)"
-        class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
-      />
-      <textarea
-        id="note-body"
-        rows="3"
-        placeholder="Note content..."
-        class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
-      ></textarea>
-      <button id="btn-save-note" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-slate-950 font-semibold text-sm">
-        Save to Firestore Cloud
-      </button>
-    </section>
-
-    <!-- Shared Notes List (Visible to All Signed-in Users Across Devices) -->
-    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-      <div class="flex items-center justify-between">
-        <h2 class="font-semibold text-base">Shared Notes</h2>
-        <span id="note-count" class="text-xs text-slate-400">0 notes</span>
-      </div>
-      <div id="notes-list" class="space-y-2.5 text-sm text-slate-300">
-        <p class="text-slate-500 text-xs">Sign in to load notes from Firestore.</p>
-      </div>
-    </section>
-  </div>
-
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import {
-      getAuth,
-      signInWithEmailAndPassword,
-      signOut,
-      onAuthStateChanged
-    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import {
-      getFirestore,
-      doc,
-      setDoc,
-      onSnapshot,
-      serverTimestamp
-    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-    const firebaseConfig = {
-      apiKey: "AIzaSyBTlus9vd6N8cRiqVVz_bgAqzlpCzUtNXk",
-      authDomain: "my-lms-dm.firebaseapp.com",
-      projectId: "my-lms-dm",
-      storageBucket: "my-lms-dm.firebasestorage.app",
-      messagingSenderId: "798592871882",
-      appId: "1:798592871882:web:eef22c28ffb9296f66f333",
-      measurementId: "G-98BBZ1CH02"
-    };
-
-    // ඔබේ Admin UID එක මෙහි තහවුරු කරන්න
-    const ADMIN_UID = "jU6rhFnJt0Poos06xyowBRylLi93";
-
-    const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db = getFirestore(app);
-
-    // Document path: lms_v1_shared / main_state
-    const mainStateRef = doc(db, "lms_v1_shared", "main_state");
-
-    const authStatusEl = document.getElementById("auth-status");
-    const syncBadgeEl = document.getElementById("sync-badge");
-    const messageBoxEl = document.getElementById("message-box");
-    const adminPanelEl = document.getElementById("admin-panel");
-    const notesListEl = document.getElementById("notes-list");
-    const noteCountEl = document.getElementById("note-count");
-    const btnLogin = document.getElementById("btn-login");
-    const btnLogout = document.getElementById("btn-logout");
-    const btnSaveNote = document.getElementById("btn-save-note");
-
-    let currentState = { notes: [] };
-    let unsubscribeSnapshot = null;
-
-    function setMessage(text, isError = false) {
-      messageBoxEl.textContent = text;
-      messageBoxEl.className = isError
-        ? "text-xs text-rose-400 min-h-[1.25rem]"
-        : "text-xs text-emerald-400 min-h-[1.25rem]";
-    }
-
-    function setSyncBadge(text, colorClass) {
-      syncBadgeEl.textContent = text;
-      syncBadgeEl.className = `px-3 py-1 rounded-full text-xs font-medium ${colorClass}`;
-    }
-
-    function renderNotes(notes = []) {
-      noteCountEl.textContent = `${notes.length} notes`;
-      if (!notes.length) {
-        notesListEl.innerHTML = `<p class="text-slate-500 text-xs">No notes saved in main_state yet.</p>`;
-        return;
-      }
-      notesListEl.innerHTML = notes
-        .map(
-          (n) => `
-          <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700/70">
-            <div class="font-semibold text-slate-100">${escapeHtml(n.title || "Untitled")}</div>
-            <p class="text-xs text-slate-300 mt-1 whitespace-pre-wrap">${escapeHtml(n.body || "")}</p>
-            <div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(n.createdAtText || "")}</div>
-          </div>`
-        )
-        .join("");
-    }
-
-    function escapeHtml(str) {
-      return String(str)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;");
-    }
-
-    function startRealtimeSync() {
-      if (unsubscribeSnapshot) unsubscribeSnapshot();
-      setSyncBadge("Sync: Connecting...", "bg-amber-900/60 text-amber-300");
-
-      unsubscribeSnapshot = onSnapshot(
-        mainStateRef,
-        { includeMetadataChanges: true },
-        (snap) => {
-          if (snap.exists()) {
-            const data = snap.data() || {};
-            currentState = {
-              ...data,
-              notes: Array.isArray(data.notes) ? data.notes : []
-            };
-            renderNotes(currentState.notes);
-
-            if (snap.metadata.fromCache) {
-              setSyncBadge("Sync: Local Cache Only", "bg-amber-900/60 text-amber-300");
-            } else {
-              setSyncBadge("Sync: Cloud Live", "bg-emerald-900/60 text-emerald-300");
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LMS V1 - Learning Management System</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
             }
-          } else {
-            // main_state document තවම නැති අවස්ථාව
-            currentState = { notes: [] };
-            renderNotes([]);
-            setSyncBadge("Sync: main_state Not Created Yet", "bg-sky-900/60 text-sky-300");
-          }
-        },
-        (error) => {
-          console.error("Firestore onSnapshot error:", error);
-          setSyncBadge("Sync: Error", "bg-rose-900/60 text-rose-300");
-          setMessage(`Read error (${error.code}): ${error.message}`, true);
         }
-      );
-    }
+    </script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Chart.js for Donut Chart -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Tone.js for Interactive Quiz Sound Effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Canvas Confetti for Champion Celebration -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+    <!-- QRCode.js for Room QR Code Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 min-h-screen flex flex-col font-sans transition-colors duration-200">
 
-    btnLogin.addEventListener("click", async () => {
-      const email = document.getElementById("login-email").value.trim();
-      const password = document.getElementById("login-password").value;
-      if (!email || !password) {
-        setMessage("Please enter both email and password.", true);
-        return;
-      }
-      setMessage("Signing in...");
-      try {
-        await signInWithEmailAndPassword(auth, email, password);
-        setMessage("Signed in successfully.");
-      } catch (error) {
-        setMessage(`Login failed (${error.code}): ${error.message}`, true);
-      }
-    });
+    <!-- TOAST NOTIFICATION CONTAINER -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
-    btnLogout.addEventListener("click", async () => {
-      await signOut(auth);
-      setMessage("Signed out.");
-    });
+    <!-- LIVE INCOMING FRIEND CHALLENGE POP-UP -->
+    <div id="incoming-challenge-banner" class="fixed bottom-5 right-5 z-50 hidden max-w-sm w-full bg-white dark:bg-slate-900 border-2 border-amber-500 rounded-3xl p-4 shadow-2xl space-y-3">
+        <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 animate-bounce">
+                <i data-lucide="swords" class="w-5 h-5"></i>
+            </div>
+            <div class="flex-1 min-w-0">
+                <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">Live Quiz Challenge!</span>
+                <p id="incoming-challenge-text" class="text-xs font-bold text-slate-800 dark:text-white mt-0.5 leading-snug">Friend invited you to a battle!</p>
+            </div>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+            <button type="button" onclick="declineIncomingChallenge()" class="px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-rose-100 hover:text-rose-600 transition cursor-pointer">Decline</button>
+            <button type="button" onclick="acceptIncomingChallenge()" class="px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md transition cursor-pointer">Accept & Join ⚔️</button>
+        </div>
+    </div>
 
-    btnSaveNote.addEventListener("click", async () => {
-      const user = auth.currentUser;
-      if (!user) {
-        setMessage("Please sign in first.", true);
-        return;
-      }
-      if (user.uid !== ADMIN_UID) {
-        setMessage("Only Admin can save to main_state.", true);
-        return;
-      }
+    <!-- ==================== 1. LOGIN VIEW ==================== -->
+    <section id="view-login" class="flex-1 flex items-center justify-center p-4">
+        <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 p-8 transition-all">
+            
+            <!-- Header with Secret 5-Click Admin Graduation Cap -->
+            <div class="text-center mb-8">
+                <div id="admin-secret-hat" onclick="handleSecretHatClick()" title="LMS V1"
+                    class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-600 text-white shadow-lg shadow-indigo-500/30 mb-4 cursor-pointer select-none active:scale-90 transition-all">
+                    <i data-lucide="graduation-cap" class="w-7 h-7"></i>
+                </div>
+                <h1 class="text-3xl font-extrabold tracking-tight text-indigo-600 dark:text-indigo-400">LMS</h1>
+                <p id="login-subtitle" class="text-lg font-semibold text-slate-600 dark:text-slate-300 mt-1">Login</p>
+                
+                <!-- Secret Admin Badge (Hidden until hat is clicked 5 times) -->
+                <div id="secret-admin-badge" class="hidden items-center justify-center gap-2 mt-2">
+                    <span class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-xs font-bold border border-amber-300 dark:border-amber-700">
+                        <i data-lucide="star" class="w-3.5 h-3.5 fill-current"></i> Admin Mode Active
+                    </span>
+                    <button type="button" onclick="deactivateSecretAdmin()" class="text-xs text-slate-400 hover:text-rose-500 underline cursor-pointer">
+                        Reset
+                    </button>
+                </div>
+            </div>
 
-      const title = document.getElementById("note-title").value.trim();
-      const body = document.getElementById("note-body").value.trim();
-      if (!title && !body) {
-        setMessage("Please enter a note title or content.", true);
-        return;
-      }
+            <!-- Login Form (Exact fields from sketch: Email, Password, Mobile number, Go button) -->
+            <form id="login-form" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Email:</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                            <i data-lucide="mail" class="w-4 h-4"></i>
+                        </span>
+                        <input type="email" id="login-email" autocomplete="username" required value="" placeholder="student@lms.lk"
+                            class="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition">
+                    </div>
+                </div>
 
-      const newNote = {
-        id: crypto.randomUUID(),
-        title: title || "Untitled",
-        body,
-        createdAtText: new Date().toLocaleString()
-      };
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Password:</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                            <i data-lucide="lock" class="w-4 h-4"></i>
+                        </span>
+                        <input type="password" id="login-password" autocomplete="current-password" required value="" placeholder="••••••••"
+                            class="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition">
+                    </div>
+                </div>
 
-      const updatedNotes = [newNote, ...(currentState.notes || [])];
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Mobile number:</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                            <i data-lucide="phone" class="w-4 h-4"></i>
+                        </span>
+                        <input type="tel" id="login-mobile" autocomplete="tel" required value="" placeholder="07X XXX XXXX"
+                            class="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 transition">
+                    </div>
+                </div>
 
-      btnSaveNote.disabled = true;
-      setSyncBadge("Sync: Saving...", "bg-sky-900/60 text-sky-300");
-      setMessage("Writing to Firestore lms_v1_shared/main_state...");
+                <!-- Go + Home Icon Button (from sketch) -->
+                <div class="pt-3 flex justify-center">
+                    <button type="submit" id="login-submit-btn"
+                        class="w-44 py-2.5 px-6 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-semibold rounded-full shadow-lg shadow-indigo-500/30 flex items-center justify-center gap-2 transition cursor-pointer">
+                        <span>Go</span>
+                        <i data-lucide="home" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </form>
 
-      try {
-        // setDoc මඟින් main_state නැතිනම් අලුතින් සාදා, තිබේ නම් update කරයි
-        await setDoc(
-          mainStateRef,
-          {
-            notes: updatedNotes,
-            updatedBy: user.uid,
-            updatedAt: serverTimestamp()
-          },
-          { merge: true }
-        );
+            <!-- Register Link ("You don't have account join") -->
+            <div class="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+                You don't have account 
+                <button type="button" onclick="switchView('register')" class="text-indigo-600 dark:text-indigo-400 font-bold underline hover:text-indigo-500 ml-1 cursor-pointer">
+                    join
+                </button>
+            </div>
+        </div>
+    </section>
 
-        document.getElementById("note-title").value = "";
-        document.getElementById("note-body").value = "";
-        setSyncBadge("Sync: Saved to Cloud", "bg-emerald-900/60 text-emerald-300");
-        setMessage("Saved to Firestore! Open on another device to verify.");
-      } catch (error) {
-        console.error("Firestore setDoc error:", error);
-        setSyncBadge("Sync: Save Failed", "bg-rose-900/60 text-rose-300");
-        setMessage(`Save failed (${error.code}): ${error.message}`, true);
-      } finally {
-        btnSaveNote.disabled = false;
-      }
-    });
+    <!-- ==================== 2. REGISTER VIEW ==================== -->
+    <section id="view-register" class="hidden flex-1 flex items-center justify-center p-4">
+        <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 p-8 transition-all">
+            <!-- Header -->
+            <div class="text-center mb-8">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-500/30 mb-4">
+                    <i data-lucide="user-plus" class="w-7 h-7"></i>
+                </div>
+                <h1 class="text-3xl font-extrabold tracking-tight text-indigo-600 dark:text-indigo-400">LMS</h1>
+                <p class="text-lg font-semibold text-slate-600 dark:text-slate-300 mt-1">Register</p>
+            </div>
 
-    onAuthStateChanged(auth, (user) => {
-      if (user) {
-        const isAdmin = user.uid === ADMIN_UID;
-        authStatusEl.textContent = `Signed in: ${user.email || user.uid} | Role: ${isAdmin ? "ADMIN" : "USER"}`;
-        btnLogin.classList.add("hidden");
-        btnLogout.classList.remove("hidden");
-        adminPanelEl.classList.toggle("hidden", !isAdmin);
-        startRealtimeSync();
-      } else {
-        if (unsubscribeSnapshot) {
-          unsubscribeSnapshot();
-          unsubscribeSnapshot = null;
-        }
-        authStatusEl.textContent = "Status: Signed out";
-        btnLogin.classList.remove("hidden");
-        btnLogout.classList.add("hidden");
-        adminPanelEl.classList.add("hidden");
-        setSyncBadge("Sync: Signed Out", "bg-slate-800 text-slate-300");
-        notesListEl.innerHTML = `<p class="text-slate-500 text-xs">Sign in to load notes from Firestore.</p>`;
-      }
-    });
-  </script>
-</body>
-</html>
+            <!-- Register Form -->
+            <form id="register-form" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Email:</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                            <i data-lucide="mail" class="w-4 h-4"></i>
+                        </span>
+                        <input type="email" id="reg-email" autocomplete="username" required placeholder="student@lms.lk"
+                            class="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Password:</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                            <i data-lucide="lock" class="w-4 h-4"></i>
+                        </span>
+                        <input type="password" id="reg-password" autocomplete="new-password" required placeholder="Create a password"
+                            class="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">Mobile number:</label>
+                    <div class="relative">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                            <i data-lucide="phone" class="w-4 h-4"></i>
+                        </span>
+                        <input type="tel" id="reg-mobile" autocomplete="tel" required placeholder="07X XXX XXXX"
+                            class="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition">
+                    </div>
+                </div>
+
+                <div class="pt-3 flex justify-center">
+                    <button type="submit"
+                        class="w-44 py-2.5 px-6 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold rounded-full shadow-lg shadow-emerald-500/30 flex items-center justify-center gap-2 transition cursor-pointer">
+                        <span>Register</span>
+                    </button>
+                </div>
+            </form>
+
+            <div class="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+                Already have an account? 
+                <button type="button" onclick="switchView('login')" class="text-indigo-600 dark:text-indigo-400 font-bold underline hover:text-indigo-500 ml-1 cursor-pointer">
+                    Login
+                </button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ==================== 3. MAIN DASHBOARD VIEW ==================== -->
+    <section id="view-dashboard" class="hidden flex-1 flex flex-col md:flex-row max-w-[1440px] w-full mx-auto p-2 sm:p-4 gap-4 h-screen overflow-hidden">
+        
+        <!-- Mobile Sidebar Backdrop -->
+        <div id="sidebar-backdrop" onclick="toggleMobileSidebar()" class="fixed inset-0 bg-slate-900/50 z-30 hidden md:hidden backdrop-blur-sm"></div>
+
+        <!-- LEFT SIDEBAR -->
+        <aside id="sidebar" class="fixed md:static inset-y-0 left-0 z-40 w-64 bg-white dark:bg-slate-900 rounded-3xl shadow-lg border border-slate-200 dark:border-slate-800 flex flex-col justify-between p-4 transform -translate-x-full md:translate-x-0 transition-transform duration-300 m-2 md:m-0">
+            
+            <div>
+                <!-- Brand Logo: LMS V1 + House Icon -->
+                <div class="flex items-center justify-between px-3 py-3 mb-4 border-b border-slate-100 dark:border-slate-800">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
+                            <i data-lucide="home" class="w-5 h-5"></i>
+                        </div>
+                        <div class="flex items-baseline gap-1">
+                            <span class="text-2xl font-black tracking-tight text-indigo-600 dark:text-indigo-400">LMS</span>
+                            <span class="text-xs font-bold px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">V1</span>
+                        </div>
+                    </div>
+                    <button onclick="toggleMobileSidebar()" class="md:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+
+                <!-- Navigation Pills (Exact order from sketch) -->
+                <nav class="space-y-2" id="sidebar-nav">
+                    <button onclick="selectTab('Dashboard')" data-tab="Dashboard" class="nav-pill active w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-semibold transition-all bg-indigo-600 text-white shadow-md shadow-indigo-500/20 cursor-pointer">
+                        <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+                        <span>Dashboard</span>
+                    </button>
+                    <button onclick="selectTab('Lessons')" data-tab="Lessons" class="nav-pill w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+                        <i data-lucide="play-circle" class="w-4 h-4"></i>
+                        <span>Lessons</span>
+                    </button>
+                    <button onclick="selectTab('Notes')" data-tab="Notes" class="nav-pill w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+                        <i data-lucide="file-text" class="w-4 h-4"></i>
+                        <span>Notes</span>
+                    </button>
+                    <button onclick="selectTab('Papers')" data-tab="Papers" class="nav-pill w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+                        <i data-lucide="files" class="w-4 h-4"></i>
+                        <span>Papers</span>
+                    </button>
+                    <button onclick="selectTab('Quizzes')" data-tab="Quizzes" class="nav-pill w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+                        <i data-lucide="help-circle" class="w-4 h-4"></i>
+                        <span>Quizzes</span>
+                    </button>
+                    <button onclick="selectTab('Assignment')" data-tab="Assignment" class="nav-pill w-full flex items-center gap-3 px-4 py-2.5 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer">
+                        <i data-lucide="clipboard-check" class="w-4 h-4"></i>
+                        <span>Assignment</span>
+                    </button>
+                </nav>
+            </div>
+
+            <!-- Bottom Chat Button & Logout -->
+            <div class="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <button onclick="selectTab('Chat')" data-tab="Chat" class="nav-pill w-full flex items-center justify-between px-4 py-2.5 rounded-full text-sm font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-slate-200 dark:border-slate-700 transition-all cursor-pointer">
+                    <span class="flex items-center gap-2.5">
+                        <i data-lucide="message-circle" class="w-4 h-4 text-indigo-600 dark:text-indigo-400"></i>
+                        <span>Chat</span>
+                    </span>
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                </button>
+
+                <button onclick="logout()" class="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer">
+                    <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                    <span>Logout</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- RIGHT MAIN CONTENT AREA -->
+        <main class="flex-1 bg-white dark:bg-slate-900 rounded-3xl shadow-lg border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+            
+            <!-- TOP BAR -->
+            <header class="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+                <div class="flex items-center gap-3">
+                    <button onclick="toggleMobileSidebar()" class="md:hidden p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                        <i data-lucide="menu" class="w-5 h-5"></i>
+                    </button>
+                    <h2 id="page-title" class="text-xl sm:text-2xl font-bold tracking-tight text-slate-800 dark:text-white">Dashboard</h2>
+                </div>
+
+                <!-- Right Controls: Theme Toggle (Sun/Moon) + User/Admin Profile Pill -->
+                <div class="flex items-center gap-3">
+                    <!-- Sun / Moon Theme Toggle (from sketch) -->
+                    <button onclick="toggleDarkMode()" title="Toggle Light / Dark Theme"
+                        class="p-2.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-400 border border-slate-200 dark:border-slate-700 transition cursor-pointer">
+                        <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
+                        <i data-lucide="moon" class="w-4 h-4 block dark:hidden"></i>
+                    </button>
+
+                    <!-- Streak & XP Pill -->
+                    <button type="button" onclick="openProfileModal()" id="streak-xp-pill" title="Study Streak & XP Level"
+                        class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/70 text-xs font-extrabold text-amber-700 dark:text-amber-300 hover:bg-amber-100 transition cursor-pointer">
+                        <span id="streak-xp-text">🔥 1d • Beginner (0 XP)</span>
+                    </button>
+
+                    <!-- Profile Pill (Displays logged-in student name, or Star + "Admin" for admin) -->
+                    <div onclick="openProfileModal()" title="Edit Profile & Avatar" class="flex items-center gap-2.5 pl-1.5 pr-4 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer hover:border-indigo-400 transition">
+                        <div id="profile-avatar" class="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-sm overflow-hidden">
+                            S
+                        </div>
+                        <span id="profile-name" class="text-sm font-semibold text-slate-800 dark:text-slate-100">Student</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- SCROLLABLE WORKSPACE -->
+            <div class="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col justify-between gap-6">
+                
+                <!-- 1. DASHBOARD TAB CONTENT -->
+                <div id="content-Dashboard" class="tab-content space-y-6">
+                    
+                    <!-- Admin's Notice Board (Full-width rounded banner as sketched) -->
+                    <div class="bg-gradient-to-r from-indigo-50 via-purple-50 to-indigo-50 dark:from-indigo-950/60 dark:via-slate-800 dark:to-indigo-950/60 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-4 shadow-sm">
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <div class="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-bold text-sm">
+                                <i data-lucide="megaphone" class="w-4 h-4"></i>
+                                <span>Admin's notice board</span>
+                            </div>
+                            <!-- Edit Notice Button (Visible ONLY when logged in as Admin) -->
+                            <button id="edit-notice-btn" onclick="openNoticeModal()" class="hidden text-xs font-semibold px-3 py-1 rounded-full bg-amber-500 text-white hover:bg-amber-600 transition flex items-center gap-1 cursor-pointer shadow-sm">
+                                <i data-lucide="edit-3" class="w-3 h-3"></i>
+                                <span>Edit Notice</span>
+                            </button>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <p id="notice-board-text" class="text-sm text-slate-700 dark:text-slate-200 leading-relaxed flex-1">
+                                No notices published yet.
+                            </p>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span id="exam-countdown-badge" class="hidden text-xs font-extrabold px-3 py-1 rounded-full bg-indigo-600 text-white shadow-xs"></span>
+                                <button id="set-exam-date-btn" onclick="openExamDateModal()" class="hidden text-xs font-semibold px-3 py-1 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white transition cursor-pointer">
+                                    Set Exam Date
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ADMIN QUICK MANAGEMENT BAR (Visible ONLY when logged in as Admin) -->
+                    <div id="admin-quick-panel" class="hidden bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-2xl p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-bold text-sm">
+                                <i data-lucide="shield-check" class="w-4 h-4"></i>
+                                <span>Admin Quick Actions</span>
+                            </div>
+                            <div class="flex flex-wrap gap-2">
+                                <button onclick="openAddContentModal('lesson')" class="px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Lesson
+                                </button>
+                                <button onclick="openAddContentModal('note')" class="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Note
+                                </button>
+                                <button onclick="openAddContentModal('paper')" class="px-3 py-1.5 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Paper
+                                </button>
+                                <button onclick="openStudentsModal()" class="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer">
+                                    <i data-lucide="users" class="w-3.5 h-3.5"></i> Students
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Two Main Cards Side-by-Side: "Top 10" & "Your Dashboard" -->
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                        
+                        <!-- LEFT CARD: Top 10 Leaderboard -->
+                        <div class="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 flex flex-col">
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                                    <i data-lucide="trophy" class="w-5 h-5 text-amber-500"></i>
+                                    <span>Top 10</span>
+                                </h3>
+                                <span class="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                                    Batch 2026
+                                </span>
+                            </div>
+
+                            <div class="space-y-2 overflow-y-auto max-h-64 pr-1" id="top10-list">
+                                <!-- Populated via JS -->
+                            </div>
+                        </div>
+
+                        <!-- RIGHT CARD: Your Dashboard (Segmented Donut Ring Chart as sketched) -->
+                        <div class="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 flex flex-col items-center justify-between">
+                            <div class="w-full flex items-center justify-between mb-2">
+                                <h3 class="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                                    <i data-lucide="pie-chart" class="w-5 h-5 text-indigo-500"></i>
+                                    <span>Your Dashboard</span>
+                                </h3>
+                                <span id="overall-progress-badge" class="text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-950/60 px-2.5 py-1 rounded-full">
+                                    78% Overall
+                                </span>
+                            </div>
+
+                            <!-- Donut Chart Wrapper -->
+                            <div class="relative w-48 h-48 my-2 flex items-center justify-center">
+                                <canvas id="progressDonutChart"></canvas>
+                                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                                    <span id="donut-center-percent" class="text-2xl font-extrabold text-slate-800 dark:text-white">0%</span>
+                                    <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">Completed</span>
+                                </div>
+                            </div>
+
+                            <!-- Legend Pills -->
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full mt-2 text-xs">
+                                <div class="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-indigo-500 shrink-0"></span>
+                                    <span class="truncate">Lessons</span>
+                                </div>
+                                <div class="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+                                    <span class="truncate">Quizzes</span>
+                                </div>
+                                <div class="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
+                                    <span class="truncate">Papers</span>
+                                </div>
+                                <div class="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0"></span>
+                                    <span class="truncate">Pending</span>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- 2. LESSONS TAB CONTENT -->
+                <div id="content-Lessons" class="tab-content hidden space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/40 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        <div class="relative flex-1 max-w-xs">
+                            <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                                <i data-lucide="search" class="w-4 h-4"></i>
+                            </span>
+                            <input type="text" id="lesson-search-input" oninput="renderLessons()" placeholder="Search lessons..."
+                                class="w-full pl-9 pr-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select id="lesson-subject-filter" onchange="renderLessons()" class="text-xs font-semibold px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none">
+                                <option value="All">All Subjects</option>
+                                <option value="Physics">Physics</option>
+                                <option value="ICT">ICT</option>
+                                <option value="Chemistry">Chemistry</option>
+                                <option value="Combined Maths">Combined Maths</option>
+                                <option value="Biology">Biology</option>
+                            </select>
+                            <button id="add-lesson-tab-btn" onclick="openAddContentModal('lesson')" class="hidden text-xs font-semibold px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 shadow-sm cursor-pointer">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Lesson
+                            </button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="lessons-grid"></div>
+                </div>
+
+                <!-- 3. NOTES TAB CONTENT -->
+                <div id="content-Notes" class="tab-content hidden space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/40 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        <div class="relative flex-1 max-w-xs">
+                            <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                                <i data-lucide="search" class="w-4 h-4"></i>
+                            </span>
+                            <input type="text" id="note-search-input" oninput="renderNotes()" placeholder="Search study notes..."
+                                class="w-full pl-9 pr-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select id="note-subject-filter" onchange="renderNotes()" class="text-xs font-semibold px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none">
+                                <option value="All">All Subjects</option>
+                                <option value="Physics">Physics</option>
+                                <option value="ICT">ICT</option>
+                                <option value="Chemistry">Chemistry</option>
+                                <option value="Combined Maths">Combined Maths</option>
+                                <option value="Biology">Biology</option>
+                            </select>
+                            <button id="add-note-tab-btn" onclick="openAddContentModal('note')" class="hidden text-xs font-semibold px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 shadow-sm cursor-pointer">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Note
+                            </button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="notes-grid"></div>
+                </div>
+
+                <!-- 4. PAPERS TAB CONTENT -->
+                <div id="content-Papers" class="tab-content hidden space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/40 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        <div class="relative flex-1 max-w-xs">
+                            <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
+                                <i data-lucide="search" class="w-4 h-4"></i>
+                            </span>
+                            <input type="text" id="paper-search-input" oninput="renderPapers()" placeholder="Search past & model papers..."
+                                class="w-full pl-9 pr-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select id="paper-subject-filter" onchange="renderPapers()" class="text-xs font-semibold px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:outline-none">
+                                <option value="All">All Subjects</option>
+                                <option value="Physics">Physics</option>
+                                <option value="ICT">ICT</option>
+                                <option value="Chemistry">Chemistry</option>
+                                <option value="Combined Maths">Combined Maths</option>
+                                <option value="Biology">Biology</option>
+                            </select>
+                            <button id="add-paper-tab-btn" onclick="openAddContentModal('paper')" class="hidden text-xs font-semibold px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 shadow-sm cursor-pointer">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Paper
+                            </button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="papers-list"></div>
+                </div>
+
+                <!-- 5. QUIZZES TAB CONTENT -->
+                <div id="content-Quizzes" class="tab-content hidden space-y-5">
+                    <!-- Top Header & Mode Switcher -->
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/40 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        <div class="flex items-center gap-2">
+                            <button id="quiz-mode-solo-btn" onclick="switchQuizMode('solo')" class="px-4 py-1.5 rounded-full text-xs font-bold bg-indigo-600 text-white shadow-sm transition cursor-pointer flex items-center gap-1.5">
+                                <i data-lucide="user" class="w-3.5 h-3.5"></i>
+                                <span>Solo Quizzes</span>
+                            </button>
+                            <button id="quiz-mode-multi-btn" onclick="switchQuizMode('multiplayer')" class="px-4 py-1.5 rounded-full text-xs font-bold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-500 transition cursor-pointer flex items-center gap-1.5">
+                                <i data-lucide="users" class="w-3.5 h-3.5 text-amber-500"></i>
+                                <span>Play With Friends</span>
+                            </button>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <button id="mp-sound-toggle-btn" onclick="toggleQuizMute()" title="Mute / Unmute Quiz Sound" class="px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-indigo-500 transition cursor-pointer flex items-center gap-1">
+                                <span id="mp-sound-icon">🔊</span>
+                                <span id="mp-sound-label">Sound On</span>
+                            </button>
+                            <button id="add-quiz-tab-btn" onclick="openAddQuizModal()" class="hidden text-xs font-semibold px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 shadow-sm cursor-pointer">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Create Quiz Session
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- SOLO QUIZZES LIST & PLAYER -->
+                    <div id="quiz-solo-section" class="space-y-4">
+                        <div id="quizzes-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+                        <!-- Active Quiz Runner Box -->
+                        <div id="active-quiz-runner" class="hidden bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-3xl p-6 max-w-2xl mx-auto shadow-sm">
+                            <div class="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-200 dark:border-slate-700">
+                                <div>
+                                    <span id="runner-quiz-subject" class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300">Quiz</span>
+                                    <h3 id="runner-quiz-title" class="text-base font-bold text-slate-800 dark:text-white mt-1">Quiz Title</h3>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <span id="quiz-timer-badge" class="text-xs font-bold px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                                        <i data-lucide="timer" class="w-3.5 h-3.5"></i> <span id="quiz-timer-text">20s</span>
+                                    </span>
+                                    <span id="quiz-score-badge" class="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">Score: 0</span>
+                                    <button onclick="exitActiveQuiz()" class="p-1.5 rounded-full text-slate-400 hover:text-rose-500 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" title="Exit Quiz">
+                                        <i data-lucide="x" class="w-4 h-4"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="quiz-container"></div>
+                        </div>
+                    </div>
+
+                    <!-- MULTIPLAYER: PLAY WITH FRIENDS ONLINE -->
+                    <div id="quiz-multiplayer-section" class="hidden space-y-5">
+                        <!-- Top Player Profile Card: Avatar Picker + Head-to-Head Stats + Battle Points -->
+                        <div class="max-w-4xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                            <div class="flex items-center gap-3">
+                                <div id="mp-my-avatar-preview" class="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-950 text-2xl flex items-center justify-center border border-indigo-200 dark:border-indigo-800">🦁</div>
+                                <div>
+                                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pick Battle Avatar</p>
+                                    <div class="flex items-center gap-1.5 mt-1" id="mp-avatar-picker">
+                                        <button type="button" onclick="selectBattleAvatar('🦁')" class="mp-avatar-opt px-2 py-0.5 rounded-lg bg-indigo-600 text-sm cursor-pointer">🦁</button>
+                                        <button type="button" onclick="selectBattleAvatar('🦅')" class="mp-avatar-opt px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-sm cursor-pointer">🦅</button>
+                                        <button type="button" onclick="selectBattleAvatar('🤖')" class="mp-avatar-opt px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-sm cursor-pointer">🤖</button>
+                                        <button type="button" onclick="selectBattleAvatar('🦊')" class="mp-avatar-opt px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-sm cursor-pointer">🦊</button>
+                                        <button type="button" onclick="selectBattleAvatar('⚡')" class="mp-avatar-opt px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-sm cursor-pointer">⚡</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Head-to-Head Win/Loss Record & Wager Wallet -->
+                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                                <div class="px-3 py-1.5 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60">
+                                    <span class="text-slate-500 dark:text-slate-400">Wallet:</span>
+                                    <span id="mp-wallet-points" class="font-extrabold text-amber-600 dark:text-amber-400 ml-1">500 pts</span>
+                                </div>
+                                <div class="px-3 py-1.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60">
+                                    <span class="text-slate-500 dark:text-slate-400">Record:</span>
+                                    <span id="mp-h2h-record" class="font-extrabold text-emerald-600 dark:text-emerald-400 ml-1">0W - 0L (0%)</span>
+                                </div>
+                                <button type="button" onclick="toggleSavedQuestionsModal()" class="px-3 py-1.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-extrabold hover:bg-indigo-600 hover:text-white transition cursor-pointer flex items-center gap-1">
+                                    <span>⭐ Saved Qs (<span id="mp-saved-q-count">0</span>)</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Collapsible Saved Questions for Exam Drawer -->
+                        <div id="mp-saved-questions-panel" class="hidden max-w-4xl mx-auto bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 rounded-3xl p-5 space-y-3 shadow-sm">
+                            <div class="flex items-center justify-between">
+                                <h4 class="text-sm font-extrabold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                                    <span>⭐ My Saved Questions for Exam Revision</span>
+                                </h4>
+                                <button type="button" onclick="toggleSavedQuestionsModal()" class="text-xs font-bold text-slate-400 hover:text-rose-500 cursor-pointer">Close ✕</button>
+                            </div>
+                            <div id="mp-saved-questions-list" class="space-y-2 max-h-60 overflow-y-auto text-xs">
+                                <p class="text-slate-400 text-center py-4">No questions bookmarked yet. Click "⭐ Save Q" during any friend battle!</p>
+                            </div>
+                        </div>
+
+                        <!-- Lobby Setup (Create Room, Create Custom Friend Quiz, or Join Room) -->
+                        <div id="mp-lobby-setup" class="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-4xl mx-auto">
+                            <!-- Create Room Card -->
+                            <div class="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-950/50 dark:to-slate-900 border border-indigo-200 dark:border-indigo-800/60 rounded-3xl p-6 space-y-3.5">
+                                <div class="flex items-center justify-between">
+                                    <div class="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
+                                        <i data-lucide="swords" class="w-5 h-5"></i>
+                                    </div>
+                                    <button type="button" onclick="openFriendCustomQuizModal()" class="px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-indigo-600 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-600 hover:text-white transition flex items-center gap-1 cursor-pointer shadow-xs">
+                                        <i data-lucide="plus" class="w-3.5 h-3.5"></i> Create Custom Quiz
+                                    </button>
+                                </div>
+                                <div>
+                                    <h3 class="text-base font-bold text-slate-800 dark:text-white">Host a Friend Match</h3>
+                                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Select a quiz (or create your own custom quiz!), configure match mode, wager & timer, and share the Room Code.</p>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">Choose Quiz Session</label>
+                                    <select id="mp-quiz-select" class="w-full px-3.5 py-2 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:outline-none">
+                                        <!-- Populated dynamically -->
+                                    </select>
+                                </div>
+                                <div class="grid grid-cols-3 gap-2">
+                                    <div>
+                                        <label class="block text-[10px] font-semibold mb-1 text-slate-600 dark:text-slate-400">Battle Mode</label>
+                                        <select id="mp-mode-select" class="w-full px-2.5 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-bold focus:outline-none">
+                                            <option value="ffa">Free-For-All</option>
+                                            <option value="teams">2v2 Teams</option>
+                                            <option value="tournament">🏆 Tournament</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="block text-[10px] font-semibold mb-1 text-slate-600 dark:text-slate-400">Timer / Q</label>
+                                        <select id="mp-timer-select" class="w-full px-2.5 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-bold focus:outline-none">
+                                            <option value="10">10s Blitz</option>
+                                            <option value="15" selected>15s Normal</option>
+                                            <option value="30">30s Deep</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="block text-[10px] font-semibold mb-1 text-slate-600 dark:text-slate-400">Points Wager</label>
+                                        <select id="mp-wager-select" class="w-full px-2.5 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-bold focus:outline-none">
+                                            <option value="0">Friendly (0)</option>
+                                            <option value="50">50 pts Bet</option>
+                                            <option value="100">100 pts Bet</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <button onclick="createMultiplayerRoom()" class="w-full py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition cursor-pointer">
+                                    <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                                    <span>Create Room & Get Code</span>
+                                </button>
+                            </div>
+
+                            <!-- Join Room Card -->
+                            <div class="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-3xl p-6 flex flex-col justify-between space-y-4">
+                                <div class="space-y-4">
+                                    <div class="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-md">
+                                        <i data-lucide="log-in" class="w-5 h-5"></i>
+                                    </div>
+                                    <div>
+                                        <h3 class="text-base font-bold text-slate-800 dark:text-white">Join Friend's Room</h3>
+                                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter the 6-character Room Code shared by your friend to join the live battle, pick your team, and mark Ready!</p>
+                                    </div>
+                                    <div>
+                                        <label class="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-300">Room Code</label>
+                                        <input type="text" id="mp-join-code-input" maxlength="6" placeholder="e.g., LMS842" class="w-full px-4 py-2.5 rounded-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm font-bold uppercase tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                                    </div>
+                                </div>
+                                <button onclick="joinMultiplayerRoom()" class="w-full py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition cursor-pointer">
+                                    <i data-lucide="play" class="w-4 h-4"></i>
+                                    <span>Join Match Now</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Weekly Friend Battle Leaderboard -->
+                        <div id="mp-weekly-friends-board" class="max-w-4xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <h4 class="text-xs font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                                    <i data-lucide="medal" class="w-4 h-4"></i> Weekly Friend Battle Leaderboard
+                                </h4>
+                                <span class="text-[10px] font-semibold text-slate-400">Top Friends This Week</span>
+                            </div>
+                            <div id="mp-weekly-friends-list" class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs"></div>
+                        </div>
+
+                        <!-- Active Multiplayer Room Waiting / Live Arena -->
+                        <div id="mp-active-room" class="hidden max-w-4xl mx-auto bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-3xl p-6 space-y-5">
+                            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-700">
+                                <div>
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> Online Room
+                                        </span>
+                                        <span id="mp-room-mode-badge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300">Free-For-All</span>
+                                        <span id="mp-room-wager-badge" class="hidden text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">💰 50 pts Bet</span>
+                                        <span id="mp-room-quiz-name" class="text-xs font-semibold text-slate-500 dark:text-slate-400">Quiz Session</span>
+                                    </div>
+                                    <div class="flex items-center gap-2 mt-1.5 flex-wrap">
+                                        <span class="text-xs text-slate-500">Room Code:</span>
+                                        <span id="mp-room-code-display" class="text-lg font-black tracking-widest text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-900 px-3 py-0.5 rounded-xl border border-indigo-200 dark:border-indigo-800">LMS000</span>
+                                        <button onclick="copyRoomCode()" class="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-indigo-600 hover:text-white transition cursor-pointer" title="Copy Room Code">
+                                            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                                        </button>
+                                        <button onclick="toggleRoomQrCode()" class="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Show Room QR Code">
+                                            <i data-lucide="qr-code" class="w-3.5 h-3.5"></i> QR Join
+                                        </button>
+                                        <button onclick="shareRoomViaWhatsApp()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 transition cursor-pointer" title="Share Room Code on WhatsApp">
+                                            <i data-lucide="share-2" class="w-3 h-3"></i> WhatsApp
+                                        </button>
+                                    </div>
+                                    <!-- Collapsible QR Code Box -->
+                                    <div id="mp-qr-container" class="hidden mt-3 p-3 bg-white dark:bg-slate-900 rounded-2xl border border-indigo-200 dark:border-indigo-800 inline-flex items-center gap-3 shadow-sm">
+                                        <div id="mp-qr-code-box" class="bg-white p-1.5 rounded-xl"></div>
+                                        <div class="text-left space-y-1">
+                                            <p class="text-xs font-extrabold text-slate-800 dark:text-white">Scan to Join Room</p>
+                                            <p class="text-[11px] text-slate-500">Friends can scan this QR or enter <span id="mp-qr-code-text" class="font-bold text-indigo-600">LMS000</span></p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button onclick="leaveMultiplayerRoom()" class="px-3.5 py-1.5 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 text-xs font-bold hover:bg-rose-600 hover:text-white transition cursor-pointer">
+                                    Leave Room
+                                </button>
+                            </div>
+
+                            <!-- Invite Friend by Phone Number & Quick Saved Contacts Bar -->
+                            <div class="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-3 space-y-2.5">
+                                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                    <div class="flex items-center gap-2 text-xs font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                                        <i data-lucide="phone-call" class="w-4 h-4"></i>
+                                        <span>Invite by Phone:</span>
+                                    </div>
+                                    <form onsubmit="inviteFriendByPhone(event)" class="flex-1 flex flex-wrap sm:flex-nowrap items-center gap-2">
+                                        <input type="text" id="mp-invite-name-input" placeholder="Friend name (optional)" class="w-full sm:w-36 px-3 py-1.5 rounded-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none">
+                                        <input type="tel" id="mp-invite-phone-input" required placeholder="Mobile (e.g., 0771234567)" class="flex-1 px-3.5 py-1.5 rounded-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                        <button type="submit" class="px-4 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0 transition cursor-pointer">
+                                            Send Invite 📲
+                                        </button>
+                                    </form>
+                                </div>
+                                <!-- Saved Quick Contacts List -->
+                                <div id="mp-saved-contacts-bar" class="hidden flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                                    <span class="text-[10px] font-bold uppercase text-slate-400">Saved Friends:</span>
+                                    <div id="mp-saved-contacts-list" class="flex items-center gap-1.5 flex-wrap"></div>
+                                </div>
+                            </div>
+
+                            <!-- Team Scoreboard Banner (Visible in 2v2 Team Battle Mode) -->
+                            <div id="mp-team-scoreboard" class="hidden grid grid-cols-2 gap-3">
+                                <div class="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between">
+                                    <span class="text-xs font-extrabold text-blue-700 dark:text-blue-300">🔵 Team Alpha</span>
+                                    <span id="mp-team-alpha-score" class="text-sm font-black text-blue-700 dark:text-blue-300">0 pts</span>
+                                </div>
+                                <div class="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 flex items-center justify-between">
+                                    <span class="text-xs font-extrabold text-rose-700 dark:text-rose-300">🔴 Team Omega</span>
+                                    <span id="mp-team-omega-score" class="text-sm font-black text-rose-700 dark:text-rose-300">0 pts</span>
+                                </div>
+                            </div>
+
+                            <!-- Knockout Tournament Bracket Banner (Visible in Tournament Mode) -->
+                            <div id="mp-tournament-bracket" class="hidden p-4 rounded-2xl bg-gradient-to-r from-amber-50 via-purple-50 to-indigo-50 dark:from-amber-950/30 dark:via-slate-900 dark:to-indigo-950/30 border border-amber-200 dark:border-amber-800/60 space-y-2">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">🏆 Knockout Tournament Bracket</span>
+                                    <span id="mp-tournament-round-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-600 text-white">Round 1: Semi-Finals</span>
+                                </div>
+                                <div id="mp-tournament-matches" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"></div>
+                            </div>
+
+                            <!-- Connected Players & Live Scoreboard -->
+                            <div>
+                                <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Live Room Players (<span id="mp-player-count">1</span>)</h4>
+                                    <div class="flex items-center gap-2">
+                                        <div id="mp-team-switcher" class="hidden flex items-center gap-1">
+                                            <button type="button" onclick="switchMyTeam('alpha')" class="px-2.5 py-1 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[11px] font-bold hover:bg-blue-600 hover:text-white transition cursor-pointer">Join 🔵 Alpha</button>
+                                            <button type="button" onclick="switchMyTeam('omega')" class="px-2.5 py-1 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 text-[11px] font-bold hover:bg-rose-600 hover:text-white transition cursor-pointer">Join 🔴 Omega</button>
+                                        </div>
+                                        <button type="button" id="mp-ready-toggle-btn" onclick="toggleMyReadyStatus()" class="px-3 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold hover:bg-emerald-600 hover:text-white transition cursor-pointer">
+                                            Mark Ready ✅
+                                        </button>
+                                    </div>
+                                </div>
+                                <div id="mp-players-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+                            </div>
+
+                            <!-- Start Match Button (Waiting State) -->
+                            <div id="mp-waiting-controls" class="pt-2 text-center space-y-2">
+                                <button onclick="startMultiplayerMatch()" class="px-8 py-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-lg shadow-indigo-500/30 inline-flex items-center gap-2 transition cursor-pointer">
+                                    <i data-lucide="zap" class="w-4 h-4"></i>
+                                    <span>Start Live Quiz Battle</span>
+                                </button>
+                                <p class="text-[11px] text-slate-400">Open another tab or share the Room Code / QR with friends to battle in real-time!</p>
+                            </div>
+
+                            <!-- Spectator Mode Live Banner (Shown if user joins an already-started match) -->
+                            <div id="mp-spectator-banner" class="hidden p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-center space-y-2">
+                                <span class="text-xs font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center justify-center gap-1.5">
+                                    <i data-lucide="eye" class="w-4 h-4"></i> Spectator Mode Active
+                                </span>
+                                <p class="text-xs text-slate-600 dark:text-slate-300">This match is already in progress! Watch the live scoreboard above and cheer your friends in chat below.</p>
+                            </div>
+
+                            <!-- Live Multiplayer Question Area -->
+                            <div id="mp-question-area" class="hidden pt-3 border-t border-slate-200 dark:border-slate-700"></div>
+
+                            <!-- Live Room Chat & Quick Emoji Reactions -->
+                            <div class="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                                        <i data-lucide="message-square" class="w-3.5 h-3.5 text-indigo-500"></i> Live Battle Chat & Taunt Stickers
+                                    </span>
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <button type="button" onclick="sendRoomQuickReaction('🔥')" class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs hover:scale-110 transition cursor-pointer">🔥</button>
+                                        <button type="button" onclick="sendRoomQuickReaction('👏')" class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs hover:scale-110 transition cursor-pointer">👏</button>
+                                        <button type="button" onclick="sendRoomQuickReaction('😂')" class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs hover:scale-110 transition cursor-pointer">😂</button>
+                                        <button type="button" onclick="sendTauntSticker('🏃💨 Catch me if you can!')" class="px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[11px] font-bold hover:scale-105 transition cursor-pointer">🏃💨 Catch me!</button>
+                                        <button type="button" onclick="sendTauntSticker('🧠⚡ Brain Power!')" class="px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/60 border border-purple-300 dark:border-purple-800 text-purple-700 dark:text-purple-300 text-[11px] font-bold hover:scale-105 transition cursor-pointer">🧠⚡ Brain Power!</button>
+                                        <button type="button" onclick="sendTauntSticker('🤦‍♂️ Oops!')" class="px-2.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-bold hover:scale-105 transition cursor-pointer">🤦‍♂️ Oops!</button>
+                                    </div>
+                                </div>
+                                <div id="mp-room-chat-feed" class="max-h-28 overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl p-2.5 border border-slate-200 dark:border-slate-700 space-y-1 text-xs">
+                                    <p class="text-slate-400 text-[11px] text-center">No room messages yet. Say hi to your friends!</p>
+                                </div>
+                                <form onsubmit="sendRoomChatMessage(event)" class="flex gap-2">
+                                    <input type="text" id="mp-room-chat-input" placeholder="Chat with friends in this room..." class="flex-1 px-3.5 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                    <button type="submit" class="px-4 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer">Send</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 6. ASSIGNMENT TAB CONTENT -->
+                <div id="content-Assignment" class="tab-content hidden space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/40 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-800 dark:text-white">Weekly Assignments & Grading</h3>
+                            <p class="text-xs text-slate-500 dark:text-slate-400">Submit your completed PDF work and check graded marks.</p>
+                        </div>
+                        <button id="add-assignment-tab-btn" onclick="openAddAssignmentModal()" class="hidden text-xs font-semibold px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white flex items-center gap-1 shadow-sm cursor-pointer shrink-0">
+                            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Assignment
+                        </button>
+                    </div>
+                    <div class="space-y-3" id="assignments-list"></div>
+                </div>
+
+                <!-- 7. CHAT TAB CONTENT -->
+                <div id="content-Chat" class="tab-content hidden flex-1 flex flex-col min-h-[420px] bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-3xl overflow-hidden">
+                    <!-- Top Chat Header & Channel Switcher -->
+                    <div class="px-4 py-3 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <button id="chat-channel-group-btn" onclick="switchChatChannel('group')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-indigo-600 text-white shadow-sm flex items-center gap-1.5 transition cursor-pointer">
+                                <i data-lucide="users" class="w-3.5 h-3.5"></i>
+                                <span>Batch Discussion</span>
+                            </button>
+                            <button id="chat-channel-support-btn" onclick="switchChatChannel('support')" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-amber-500 flex items-center gap-1.5 transition cursor-pointer">
+                                <i data-lucide="shield-question" class="w-3.5 h-3.5 text-amber-500"></i>
+                                <span>Admin Direct Support</span>
+                            </button>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Online
+                            </span>
+                            <button id="admin-clear-chat-btn" onclick="clearCurrentChat()" class="hidden px-2.5 py-1 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-[11px] font-bold transition cursor-pointer">
+                                Clear Chat
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Pinned Admin Message Banner (Visible when pinned) -->
+                    <div id="chat-pinned-banner" class="hidden px-4 py-2 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2 text-xs">
+                        <div class="flex items-center gap-2 text-amber-800 dark:text-amber-200 truncate">
+                            <i data-lucide="pin" class="w-3.5 h-3.5 text-amber-500 shrink-0"></i>
+                            <span class="font-bold shrink-0">Pinned:</span>
+                            <span id="chat-pinned-text" class="truncate"></span>
+                        </div>
+                        <button id="unpin-chat-btn" onclick="unpinChatMessage()" class="hidden text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline shrink-0 cursor-pointer">
+                            Unpin
+                        </button>
+                    </div>
+
+                    <!-- Messages Feed -->
+                    <div id="chat-messages" class="flex-1 p-4 overflow-y-auto space-y-3 text-sm"></div>
+
+                    <!-- Quick Tag Bar & Input Form -->
+                    <div class="p-3 bg-white dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                        <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                            <span class="text-[11px] font-semibold text-slate-400 shrink-0">Quick Tag:</span>
+                            <button type="button" onclick="selectChatTag('')" id="tag-btn-none" class="chat-tag-btn px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white cursor-pointer">Normal</button>
+                            <button type="button" onclick="selectChatTag('Doubt')" id="tag-btn-Doubt" class="chat-tag-btn px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer">❓ Study Doubt</button>
+                            <button type="button" onclick="selectChatTag('Note Request')" id="tag-btn-Note Request" class="chat-tag-btn px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer">📄 Note Request</button>
+                            <button type="button" onclick="selectChatTag('Urgent')" id="tag-btn-Urgent" class="chat-tag-btn px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer">⚡ Urgent</button>
+                        </div>
+                        <form id="chat-form" class="flex gap-2">
+                            <input type="text" id="chat-input" placeholder="Type a message to class or admin..." required
+                                class="flex-1 px-4 py-2 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <button type="submit" class="px-5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-1.5 cursor-pointer">
+                                <span>Send</span>
+                                <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- BOTTOM RIGHT DATE & TIME PILL (Exact position from sketch) -->
+                <div class="flex justify-end pt-2 shrink-0">
+                    <div class="px-5 py-2 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-right shadow-xs">
+                        <div id="live-time" class="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">12:00 p.m</div>
+                        <div id="live-date" class="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-tight">11/10/2026</div>
+                    </div>
+                </div>
+
+            </div>
+        </main>
+    </section>
+
+    <!-- ADMIN NOTICE EDIT MODAL -->
+    <div id="notice-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl max-w-md w-full p-6 shadow-2xl">
+            <h3 class="text-lg font-bold mb-2 flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                <i data-lucide="star" class="w-5 h-5 fill-current"></i>
+                <span>Update Admin's Notice Board</span>
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">This message will be visible to all students on their dashboard.</p>
+            <textarea id="notice-textarea" rows="4" class="w-full p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+            <div class="flex justify-end gap-2 mt-4">
+                <button onclick="closeNoticeModal()" class="px-4 py-2 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancel</button>
+                <button onclick="saveNotice()" class="px-5 py-2 rounded-full text-sm font-semibold bg-amber-500 hover:bg-amber-600 text-white shadow-md cursor-pointer">Publish Notice</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ADMIN ADD CONTENT MODAL (Lessons / Notes / Papers) -->
+    <div id="add-content-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl max-w-md w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <h3 id="add-modal-title" class="text-lg font-bold mb-3 text-slate-800 dark:text-white">Add New Content</h3>
+            <form id="add-content-form" class="space-y-3">
+                <input type="hidden" id="add-content-type">
+                <div>
+                    <label class="block text-xs font-semibold mb-1">Title</label>
+                    <input type="text" id="add-content-name" required placeholder="e.g., 01. Mechanics - Newton's Laws" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                </div>
+                <div>
+                    <label id="add-content-meta-label" class="block text-xs font-semibold mb-1">Subject / Category</label>
+                    <input type="text" id="add-content-meta" required placeholder="e.g., Physics" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                </div>
+                <!-- Lesson-specific extra fields -->
+                <div id="lesson-extra-fields" class="space-y-3 hidden">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">Duration</label>
+                            <input type="text" id="add-lesson-duration" placeholder="e.g., 1h 45m" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">Session Date</label>
+                            <input type="text" id="add-lesson-date" placeholder="e.g., 15/11/2026" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">YouTube / Video URL (Optional)</label>
+                        <input type="url" id="add-lesson-url" placeholder="https://www.youtube.com/watch?v=..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">Lesson Summary / Notes</label>
+                        <textarea id="add-lesson-desc" rows="2" placeholder="Brief description of what is covered in this session..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"></textarea>
+                    </div>
+                </div>
+                <!-- Note-specific extra fields -->
+                <div id="note-extra-fields" class="space-y-3 hidden">
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">File Size / Pages</label>
+                        <input type="text" id="add-note-size" placeholder="e.g., 2.4 MB • 18 Pages" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">PDF / Google Drive Link (Optional)</label>
+                        <input type="url" id="add-note-url" placeholder="https://drive.google.com/..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">Short Note Content / Key Points</label>
+                        <textarea id="add-note-content" rows="3" placeholder="Write key formulas, definitions, or summary points here..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"></textarea>
+                    </div>
+                </div>
+                <!-- Paper-specific extra fields -->
+                <div id="paper-extra-fields" class="space-y-3 hidden">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">Paper Type</label>
+                            <input type="text" id="add-paper-type" placeholder="e.g., Past Paper / Model" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">Time Allowed</label>
+                            <input type="text" id="add-paper-duration" placeholder="e.g., 3 Hours" class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">Question Paper PDF URL (Optional)</label>
+                        <input type="url" id="add-paper-url" placeholder="https://drive.google.com/..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">Marking Scheme PDF URL (Optional)</label>
+                        <input type="url" id="add-paper-marking" placeholder="https://drive.google.com/..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">Instructions / Topics Covered</label>
+                        <textarea id="add-paper-desc" rows="2" placeholder="e.g., Answer all 50 MCQ questions within 2 hours..." class="w-full px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"></textarea>
+                    </div>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeAddContentModal()" class="px-4 py-2 rounded-full text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Cancel</button>
+                    <button type="submit" class="px-5 py-2 rounded-full text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md cursor-pointer">Save & Publish</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ADMIN CREATE QUIZ SESSION MODAL -->
+    <div id="add-quiz-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+        <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <h3 id="quiz-modal-heading" class="text-lg font-bold mb-1 text-slate-800 dark:text-white flex items-center gap-2">
+                <i data-lucide="help-circle" class="w-5 h-5 text-indigo-500"></i>
+                <span>Create Quiz Session</span>
+            </h3>
+            <p id="quiz-modal-subtext" class="text-xs text-slate-500 dark:text-slate-400 mb-4">Add multiple-choice questions for solo & multiplayer friend battles.</p>
+            <form id="add-quiz-form" class="space-y-4">
+                <input type="hidden" id="
