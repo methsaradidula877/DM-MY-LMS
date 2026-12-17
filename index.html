@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DM Education — LMS Sync</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-6">
+  <div class="max-w-3xl mx-auto space-y-6">
+    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-xl font-bold text-emerald-400">DM Education LMS — Cloud Sync</h1>
+        <p id="auth-status" class="text-xs text-slate-400 mt-1">Status: Signed out</p>
+      </div>
+      <div id="sync-badge" class="px-3 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300">
+        Sync: Idle
+      </div>
+    </header>
+
+    <!-- Login / Logout Card -->
+    <section id="auth-card" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+      <h2 class="font-semibold text-base">Firebase Account Login</h2>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <input
+          id="login-email"
+          type="email"
+          autocomplete="username"
+          placeholder="Email"
+          class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
+        />
+        <input
+          id="login-password"
+          type="password"
+          autocomplete="current-password"
+          placeholder="Password"
+          class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
+        />
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <button id="btn-login" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm">
+          Sign In
+        </button>
+        <button id="btn-logout" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm hidden">
+          Sign Out
+        </button>
+      </div>
+      <p id="message-box" class="text-xs text-amber-300 min-h-[1.25rem]"></p>
+    </section>
+
+    <!-- Admin Note Creator (Visible only to Admin) -->
+    <section id="admin-panel" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 hidden">
+      <h2 class="font-semibold text-base text-emerald-300">Add Shared Note (Admin Only)</h2>
+      <input
+        id="note-title"
+        type="text"
+        placeholder="Note title (උදා: Grade 9 Science Note)"
+        class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
+      />
+      <textarea
+        id="note-body"
+        rows="3"
+        placeholder="Note content..."
+        class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm focus:outline-none focus:border-emerald-500"
+      ></textarea>
+      <button id="btn-save-note" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-slate-950 font-semibold text-sm">
+        Save to Firestore Cloud
+      </button>
+    </section>
+
+    <!-- Shared Notes List (Visible to All Signed-in Users Across Devices) -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="font-semibold text-base">Shared Notes</h2>
+        <span id="note-count" class="text-xs text-slate-400">0 notes</span>
+      </div>
+      <div id="notes-list" class="space-y-2.5 text-sm text-slate-300">
+        <p class="text-slate-500 text-xs">Sign in to load notes from Firestore.</p>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      setDoc,
+      onSnapshot,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBTlus9vd6N8cRiqVVz_bgAqzlpCzUtNXk",
+      authDomain: "my-lms-dm.firebaseapp.com",
+      projectId: "my-lms-dm",
+      storageBucket: "my-lms-dm.firebasestorage.app",
+      messagingSenderId: "798592871882",
+      appId: "1:798592871882:web:eef22c28ffb9296f66f333",
+      measurementId: "G-98BBZ1CH02"
+    };
+
+    // ඔබේ Admin UID එක මෙහි තහවුරු කරන්න
+    const ADMIN_UID = "jU6rhFnJt0Poos06xyowBRylLi93";
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // Document path: lms_v1_shared / main_state
+    const mainStateRef = doc(db, "lms_v1_shared", "main_state");
+
+    const authStatusEl = document.getElementById("auth-status");
+    const syncBadgeEl = document.getElementById("sync-badge");
+    const messageBoxEl = document.getElementById("message-box");
+    const adminPanelEl = document.getElementById("admin-panel");
+    const notesListEl = document.getElementById("notes-list");
+    const noteCountEl = document.getElementById("note-count");
+    const btnLogin = document.getElementById("btn-login");
+    const btnLogout = document.getElementById("btn-logout");
+    const btnSaveNote = document.getElementById("btn-save-note");
+
+    let currentState = { notes: [] };
+    let unsubscribeSnapshot = null;
+
+    function setMessage(text, isError = false) {
+      messageBoxEl.textContent = text;
+      messageBoxEl.className = isError
+        ? "text-xs text-rose-400 min-h-[1.25rem]"
+        : "text-xs text-emerald-400 min-h-[1.25rem]";
+    }
+
+    function setSyncBadge(text, colorClass) {
+      syncBadgeEl.textContent = text;
+      syncBadgeEl.className = `px-3 py-1 rounded-full text-xs font-medium ${colorClass}`;
+    }
+
+    function renderNotes(notes = []) {
+      noteCountEl.textContent = `${notes.length} notes`;
+      if (!notes.length) {
+        notesListEl.innerHTML = `<p class="text-slate-500 text-xs">No notes saved in main_state yet.</p>`;
+        return;
+      }
+      notesListEl.innerHTML = notes
+        .map(
+          (n) => `
+          <div class="p-3 rounded-xl bg-slate-800/80 border border-slate-700/70">
+            <div class="font-semibold text-slate-100">${escapeHtml(n.title || "Untitled")}</div>
+            <p class="text-xs text-slate-300 mt-1 whitespace-pre-wrap">${escapeHtml(n.body || "")}</p>
+            <div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(n.createdAtText || "")}</div>
+          </div>`
+        )
+        .join("");
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function startRealtimeSync() {
+      if (unsubscribeSnapshot) unsubscribeSnapshot();
+      setSyncBadge("Sync: Connecting...", "bg-amber-900/60 text-amber-300");
+
+      unsubscribeSnapshot = onSnapshot(
+        mainStateRef,
+        { includeMetadataChanges: true },
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() || {};
+            currentState = {
+              ...data,
+              notes: Array.isArray(data.notes) ? data.notes : []
+            };
+            renderNotes(currentState.notes);
+
+            if (snap.metadata.fromCache) {
+              setSyncBadge("Sync: Local Cache Only", "bg-amber-900/60 text-amber-300");
+            } else {
+              setSyncBadge("Sync: Cloud Live", "bg-emerald-900/60 text-emerald-300");
+            }
+          } else {
+            // main_state document තවම නැති අවස්ථාව
+            currentState = { notes: [] };
+            renderNotes([]);
+            setSyncBadge("Sync: main_state Not Created Yet", "bg-sky-900/60 text-sky-300");
+          }
+        },
+        (error) => {
+          console.error("Firestore onSnapshot error:", error);
+          setSyncBadge("Sync: Error", "bg-rose-900/60 text-rose-300");
+          setMessage(`Read error (${error.code}): ${error.message}`, true);
+        }
+      );
+    }
+
+    btnLogin.addEventListener("click", async () => {
+      const email = document.getElementById("login-email").value.trim();
+      const password = document.getElementById("login-password").value;
+      if (!email || !password) {
+        setMessage("Please enter both email and password.", true);
+        return;
+      }
+      setMessage("Signing in...");
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        setMessage("Signed in successfully.");
+      } catch (error) {
+        setMessage(`Login failed (${error.code}): ${error.message}`, true);
+      }
+    });
+
+    btnLogout.addEventListener("click", async () => {
+      await signOut(auth);
+      setMessage("Signed out.");
+    });
+
+    btnSaveNote.addEventListener("click", async () => {
+      const user = auth.currentUser;
+      if (!user) {
+        setMessage("Please sign in first.", true);
+        return;
+      }
+      if (user.uid !== ADMIN_UID) {
+        setMessage("Only Admin can save to main_state.", true);
+        return;
+      }
+
+      const title = document.getElementById("note-title").value.trim();
+      const body = document.getElementById("note-body").value.trim();
+      if (!title && !body) {
+        setMessage("Please enter a note title or content.", true);
+        return;
+      }
+
+      const newNote = {
+        id: crypto.randomUUID(),
+        title: title || "Untitled",
+        body,
+        createdAtText: new Date().toLocaleString()
+      };
+
+      const updatedNotes = [newNote, ...(currentState.notes || [])];
+
+      btnSaveNote.disabled = true;
+      setSyncBadge("Sync: Saving...", "bg-sky-900/60 text-sky-300");
+      setMessage("Writing to Firestore lms_v1_shared/main_state...");
+
+      try {
+        // setDoc මඟින් main_state නැතිනම් අලුතින් සාදා, තිබේ නම් update කරයි
+        await setDoc(
+          mainStateRef,
+          {
+            notes: updatedNotes,
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp()
+          },
+          { merge: true }
+        );
+
+        document.getElementById("note-title").value = "";
+        document.getElementById("note-body").value = "";
+        setSyncBadge("Sync: Saved to Cloud", "bg-emerald-900/60 text-emerald-300");
+        setMessage("Saved to Firestore! Open on another device to verify.");
+      } catch (error) {
+        console.error("Firestore setDoc error:", error);
+        setSyncBadge("Sync: Save Failed", "bg-rose-900/60 text-rose-300");
+        setMessage(`Save failed (${error.code}): ${error.message}`, true);
+      } finally {
+        btnSaveNote.disabled = false;
+      }
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        const isAdmin = user.uid === ADMIN_UID;
+        authStatusEl.textContent = `Signed in: ${user.email || user.uid} | Role: ${isAdmin ? "ADMIN" : "USER"}`;
+        btnLogin.classList.add("hidden");
+        btnLogout.classList.remove("hidden");
+        adminPanelEl.classList.toggle("hidden", !isAdmin);
+        startRealtimeSync();
+      } else {
+        if (unsubscribeSnapshot) {
+          unsubscribeSnapshot();
+          unsubscribeSnapshot = null;
+        }
+        authStatusEl.textContent = "Status: Signed out";
+        btnLogin.classList.remove("hidden");
+        btnLogout.classList.add("hidden");
+        adminPanelEl.classList.add("hidden");
+        setSyncBadge("Sync: Signed Out", "bg-slate-800 text-slate-300");
+        notesListEl.innerHTML = `<p class="text-slate-500 text-xs">Sign in to load notes from Firestore.</p>`;
+      }
+    });
+  </script>
+</body>
+</html>
